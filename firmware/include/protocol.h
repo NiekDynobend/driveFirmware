@@ -10,6 +10,9 @@
 #define MSG_EMERGENCY   0x080u   /* drive -> PC */
 #define MSG_STATUS      0x180u   /* drive -> PC */
 #define MSG_COMMAND     0x200u   /* PC -> drive */
+#define MSG_COMMAND_RESPONSE 0x201u /* drive -> PC */
+#define MSG_CURRENT_REQUEST  0x300u /* PC -> drive */
+#define MSG_CURRENT_RESPONSE 0x301u /* drive -> PC */
 #define MSG_PING        0x700u   /* PC -> drive */
 #define MSG_PONG        0x701u   /* drive -> PC, echoes the ping counter */
 
@@ -17,12 +20,34 @@
    byte 0 : counter (PC increments, drive echoes it back in PONG) */
 #define PING_LEN            1
 
-/* ---------- COMMAND (PC -> drive), len 3 ----------
+/* ---------- CURRENT_REQUEST / CURRENT_RESPONSE ----------
+   Request len 0.
+   Response len 3:
+   byte 0   : status (0 = success, 1 = sensor unavailable/read error,
+                      2 = invalid request)
+   byte 1-2 : signed current in mA, little-endian (zero on error) */
+#define CURRENT_REQUEST_LEN   0
+#define CURRENT_RESPONSE_LEN  3
+#define CURRENT_STATUS_OK              0u
+#define CURRENT_STATUS_SENSOR_ERROR    1u
+#define CURRENT_STATUS_INVALID_REQUEST 2u
+
+/* ---------- COMMAND (PC -> drive), len 4 ----------
    byte 0-1 : controlword (little endian)
-   byte 2   : counter                                      */
-#define COMMAND_LEN         3
+   byte 2   : counter
+   byte 3   : signed speed percentage (-100 to +100) */
+#define COMMAND_LEN         4
 #define CW_DISABLE          0x0000u   /* 0 = safe */
 #define CW_ENABLE           0x0001u
+
+/* ---------- COMMAND_RESPONSE (drive -> PC), len 3 ----------
+   byte 0 : status (0 = success, 1 = invalid command, 2 = motor driver error)
+   byte 1 : counter echo
+   byte 2 : applied signed speed percentage (zero on error) */
+#define COMMAND_RESPONSE_LEN 3
+#define COMMAND_STATUS_OK            0u
+#define COMMAND_STATUS_INVALID       1u
+#define COMMAND_STATUS_DRIVER_ERROR  2u
 
 /* ---------- STATUS (drive -> PC), len 5 ----------
    byte 0-1 : statusword
@@ -34,17 +59,18 @@
 #define SW_FAULT            0x0008u
 
 
-typedef struct 
+typedef struct
 {
     uint16_t id;
     uint8_t len;
     uint8_t data[8];
 } CanFrame;
 
-typedef struct 
+typedef struct
 {
     uint16_t controlword;
     uint8_t counter;
+    int8_t speed_percent;
     uint16_t statusword;
     uint16_t error_code;
     uint8_t counter_echo;
@@ -53,4 +79,4 @@ typedef struct
 
 
 
-#endif 
+#endif

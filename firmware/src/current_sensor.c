@@ -1,0 +1,88 @@
+#include "stm32f1xx_hal.h"
+#include "current_sensor.h"
+
+#define INA219_I2C_ADDRESS (0x40U << 1)
+#define INA219_REG_CONFIG 0x00U
+#define INA219_REG_SHUNT_VOLTAGE 0x01U
+#define INA219_CONFIG_32V_CONTINUOUS 0x399FU
+#define INA219_SHUNT_RESISTANCE_OHMS 0.1f
+#define INA219_SHUNT_VOLTAGE_LSB_VOLTS 10.0e-6f
+
+static I2C_HandleTypeDef hi2c1;
+
+bool current_sensor_init(void) {
+    hi2c1.Instance = I2C1;
+    hi2c1.Init.ClockSpeed = 100000; //100kHz
+    hi2c1.Init.DutyCycle = I2C_DUTYCYCLE_2;
+    hi2c1.Init.OwnAddress1 = 0;
+    hi2c1.Init.AddressingMode = I2C_ADDRESSINGMODE_7BIT;
+    hi2c1.Init.DualAddressMode = I2C_DUALADDRESS_DISABLE;
+    hi2c1.Init.OwnAddress2 = 0;
+    hi2c1.Init.GeneralCallMode = I2C_GENERALCALL_DISABLE;
+    hi2c1.Init.NoStretchMode = I2C_NOSTRETCH_DISABLE;
+    // Initialize the current sensor hardware here
+    // Return true if initialization is successful, false otherwise
+    if (HAL_I2C_Init(&hi2c1) != HAL_OK) {
+        return false;
+    }
+
+    uint8_t config_bytes[2] = {
+        (uint8_t)(INA219_CONFIG_32V_CONTINUOUS >> 8),
+        (uint8_t)INA219_CONFIG_32V_CONTINUOUS
+    };
+    if (HAL_I2C_Mem_Write(&hi2c1,
+                          INA219_I2C_ADDRESS,
+                          INA219_REG_CONFIG,
+                          I2C_MEMADD_SIZE_8BIT,
+                          config_bytes,
+                          sizeof(config_bytes),
+                          100U) != HAL_OK) {
+        return false;
+    }
+
+    return true;
+}
+
+bool current_sensor_read(float *current) {
+    if (current == NULL) {
+        return false;
+    }
+
+    uint8_t register_bytes[2];
+    if (HAL_I2C_Mem_Read(&hi2c1,
+                         INA219_I2C_ADDRESS,
+                         INA219_REG_SHUNT_VOLTAGE,
+                         I2C_MEMADD_SIZE_8BIT,
+                         register_bytes,
+                         sizeof(register_bytes),
+                         100U) != HAL_OK) {
+        return false;
+    }
+
+    uint16_t raw_shunt_voltage =
+        ((uint16_t)register_bytes[0] << 8) | register_bytes[1];
+    int32_t signed_shunt_voltage = raw_shunt_voltage;
+    if ((raw_shunt_voltage & 0x8000U) != 0U) {
+        signed_shunt_voltage -= 0x10000;
+    }
+
+    *current = ((float)signed_shunt_voltage * INA219_SHUNT_VOLTAGE_LSB_VOLTS) /
+               INA219_SHUNT_RESISTANCE_OHMS;
+    return true;
+}
+
+
+void HAL_I2C_MspInit(I2C_HandleTypeDef *hi2c) {
+    if (hi2c->Instance == I2C1) {
+        __HAL_RCC_GPIOB_CLK_ENABLE();
+        __HAL_RCC_I2C1_CLK_ENABLE();
+
+        GPIO_InitTypeDef GPIO_InitStruct = {0};
+        GPIO_InitStruct.Pin = GPIO_PIN_6 | GPIO_PIN_7;
+        GPIO_InitStruct.Mode = GPIO_MODE_AF_OD;
+        GPIO_InitStruct.Pull = GPIO_NOPULL;
+        GPIO_InitStruct.Speed = GPIO_SPEED_FREQ_HIGH;
+
+        HAL_GPIO_Init(GPIOB, &GPIO_InitStruct);
+    }
+}

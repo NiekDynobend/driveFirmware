@@ -1,4 +1,6 @@
 #include "uart_link.h"
+#include "frame.h"
+#include "uart.h"
 
 
 bool send_frame(const CanFrame* f)
