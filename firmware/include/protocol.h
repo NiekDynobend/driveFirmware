@@ -22,12 +22,13 @@
 
 /* ---------- CURRENT_REQUEST / CURRENT_RESPONSE ----------
    Request len 0.
-   Response len 3:
+   Response len 5:
    byte 0   : status (0 = success, 1 = sensor unavailable/read error,
                       2 = invalid request)
-   byte 1-2 : signed current in mA, little-endian (zero on error) */
+   byte 1-2 : signed current in mA, little-endian (zero on error)
+   byte 3-4 : bus voltage in mV, little-endian (zero on error) */
 #define CURRENT_REQUEST_LEN   0
-#define CURRENT_RESPONSE_LEN  3
+#define CURRENT_RESPONSE_LEN  5
 #define CURRENT_STATUS_OK              0u
 #define CURRENT_STATUS_SENSOR_ERROR    1u
 #define CURRENT_STATUS_INVALID_REQUEST 2u

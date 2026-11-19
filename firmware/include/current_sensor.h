@@ -6,7 +6,7 @@
 
 bool current_sensor_init(void);
 
-bool current_sensor_read(float *current);
+bool current_sensor_read(float *current, float *bus_voltage);
 
 
 #endif

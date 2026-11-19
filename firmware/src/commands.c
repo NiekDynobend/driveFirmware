@@ -2,10 +2,19 @@
 #include "protocol.h"
 #include "uart_link.h"
 #include "current_sensor.h"
-#include "L98N.h"
+#include "drive_8871.h"
+#include "board.h"
 
+static void send_pong(uint8_t counter)
+{
+    CanFrame tx = { .id = MSG_PONG, .len = PING_LEN };
+    tx.data[0] = counter;
+    send_frame(&tx);
+}
 
-static void send_current_response(uint8_t status, int16_t current_ma)
+static void send_current_response(uint8_t status,
+                                  int16_t current_ma,
+                                  uint16_t bus_voltage_mv)
 {
     CanFrame tx = { .id = MSG_CURRENT_RESPONSE, .len = CURRENT_RESPONSE_LEN };
     uint16_t encoded_current = (uint16_t)current_ma;
@@ -13,6 +22,8 @@ static void send_current_response(uint8_t status, int16_t current_ma)
     tx.data[0] = status;
     tx.data[1] = (uint8_t)(encoded_current & 0xFFU);
     tx.data[2] = (uint8_t)(encoded_current >> 8);
+    tx.data[3] = (uint8_t)(bus_voltage_mv & 0xFFU);
+    tx.data[4] = (uint8_t)(bus_voltage_mv >> 8);
     send_frame(&tx);
 }
 
@@ -35,7 +46,14 @@ void handle_command(const CanFrame* rx,
         return;
     }
 
+    board_toggle_led();
+
     switch(rx->id){
+    case MSG_PING:
+        if (rx->len == PING_LEN) {
+            send_pong(rx->data[0]);
+        }
+        break;
     case MSG_COMMAND: {
         uint8_t counter = (rx->len >= 3U) ? rx->data[2] : 0U;
         if (rx->len != COMMAND_LEN) {
@@ -55,13 +73,13 @@ void handle_command(const CanFrame* rx,
 
         int8_t applied_speed = 0;
         if (controlword == CW_DISABLE) {
-            if (!motor_driver_ready || !l98n_set_speed(0)) {
+            if (!motor_driver_ready || !drive_8871_set_speed(0)) {
                 send_command_response(COMMAND_STATUS_DRIVER_ERROR, counter, 0);
                 break;
             }
         } else if (controlword == CW_ENABLE) {
             if (!motor_driver_ready ||
-                !l98n_set_speed((int8_t)requested_speed)) {
+                !drive_8871_set_speed((int8_t)requested_speed)) {
                 send_command_response(COMMAND_STATUS_DRIVER_ERROR, counter, 0);
                 break;
             }
@@ -76,18 +94,19 @@ void handle_command(const CanFrame* rx,
     }
     case MSG_CURRENT_REQUEST: {
         if (rx->len != CURRENT_REQUEST_LEN) {
-            send_current_response(CURRENT_STATUS_INVALID_REQUEST, 0);
+            send_current_response(CURRENT_STATUS_INVALID_REQUEST, 0, 0);
             break;
         }
 
         if (!current_sensor_ready) {
-            send_current_response(CURRENT_STATUS_SENSOR_ERROR, 0);
+            send_current_response(CURRENT_STATUS_SENSOR_ERROR, 0, 0);
             break;
         }
 
         float current;
-        if (!current_sensor_read(&current)) {
-            send_current_response(CURRENT_STATUS_SENSOR_ERROR, 0);
+        float bus_voltage;
+        if (!current_sensor_read(&current, &bus_voltage)) {
+            send_current_response(CURRENT_STATUS_SENSOR_ERROR, 0, 0);
             break;
         }
 
@@ -97,7 +116,11 @@ void handle_command(const CanFrame* rx,
         } else {
             current_ma -= 0.5f;
         }
-        send_current_response(CURRENT_STATUS_OK, (int16_t)current_ma);
+
+        float bus_voltage_mv = bus_voltage * 1000.0f + 0.5f;
+        send_current_response(CURRENT_STATUS_OK,
+                              (int16_t)current_ma,
+                              (uint16_t)bus_voltage_mv);
         break;
     }
     default:

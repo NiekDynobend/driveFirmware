@@ -4,9 +4,11 @@
 #define INA219_I2C_ADDRESS (0x40U << 1)
 #define INA219_REG_CONFIG 0x00U
 #define INA219_REG_SHUNT_VOLTAGE 0x01U
+#define INA219_REG_BUS_VOLTAGE 0x02U
 #define INA219_CONFIG_32V_CONTINUOUS 0x399FU
 #define INA219_SHUNT_RESISTANCE_OHMS 0.1f
 #define INA219_SHUNT_VOLTAGE_LSB_VOLTS 10.0e-6f
+#define INA219_BUS_VOLTAGE_LSB_VOLTS 4.0e-3f
 
 static I2C_HandleTypeDef hi2c1;
 
@@ -43,24 +45,35 @@ bool current_sensor_init(void) {
     return true;
 }
 
-bool current_sensor_read(float *current) {
-    if (current == NULL) {
+bool current_sensor_read(float *current, float *bus_voltage) {
+    if (current == NULL || bus_voltage == NULL) {
         return false;
     }
 
-    uint8_t register_bytes[2];
+    uint8_t shunt_voltage_bytes[2];
     if (HAL_I2C_Mem_Read(&hi2c1,
                          INA219_I2C_ADDRESS,
                          INA219_REG_SHUNT_VOLTAGE,
                          I2C_MEMADD_SIZE_8BIT,
-                         register_bytes,
-                         sizeof(register_bytes),
+                         shunt_voltage_bytes,
+                         sizeof(shunt_voltage_bytes),
+                         100U) != HAL_OK) {
+        return false;
+    }
+
+    uint8_t bus_voltage_bytes[2];
+    if (HAL_I2C_Mem_Read(&hi2c1,
+                         INA219_I2C_ADDRESS,
+                         INA219_REG_BUS_VOLTAGE,
+                         I2C_MEMADD_SIZE_8BIT,
+                         bus_voltage_bytes,
+                         sizeof(bus_voltage_bytes),
                          100U) != HAL_OK) {
         return false;
     }
 
     uint16_t raw_shunt_voltage =
-        ((uint16_t)register_bytes[0] << 8) | register_bytes[1];
+        ((uint16_t)shunt_voltage_bytes[0] << 8) | shunt_voltage_bytes[1];
     int32_t signed_shunt_voltage = raw_shunt_voltage;
     if ((raw_shunt_voltage & 0x8000U) != 0U) {
         signed_shunt_voltage -= 0x10000;
@@ -68,6 +81,11 @@ bool current_sensor_read(float *current) {
 
     *current = ((float)signed_shunt_voltage * INA219_SHUNT_VOLTAGE_LSB_VOLTS) /
                INA219_SHUNT_RESISTANCE_OHMS;
+
+    uint16_t raw_bus_voltage =
+        ((uint16_t)bus_voltage_bytes[0] << 8) | bus_voltage_bytes[1];
+    *bus_voltage = (float)(raw_bus_voltage >> 3) * INA219_BUS_VOLTAGE_LSB_VOLTS;
+
     return true;
 }
 

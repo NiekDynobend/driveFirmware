@@ -1,0 +1,107 @@
+#include "drive_8871.h"
+#include "stm32f1xx_hal.h"
+
+#define DRIVE_8871_PWM_FREQUENCY_HZ 20000U
+#define DRIVE_8871_GPIO_PORT GPIOB
+#define DRIVE_8871_IN1_PIN GPIO_PIN_0
+#define DRIVE_8871_IN2_PIN GPIO_PIN_1
+
+static TIM_HandleTypeDef htim3;
+static bool initialized;
+static int8_t applied_speed;
+
+static void set_pwm_for_speed(int8_t speed_percent)
+{
+    uint32_t speed_magnitude = (speed_percent < 0)
+        ? (uint32_t)(-(int16_t)speed_percent)
+        : (uint32_t)speed_percent;
+    uint32_t pulse = ((htim3.Init.Period + 1U) * speed_magnitude) / 100U;
+
+    if (speed_percent > 0) {
+        __HAL_TIM_SET_COMPARE(&htim3, TIM_CHANNEL_4, 0U);
+        __HAL_TIM_SET_COMPARE(&htim3, TIM_CHANNEL_3, pulse);
+    } else if (speed_percent < 0) {
+        __HAL_TIM_SET_COMPARE(&htim3, TIM_CHANNEL_3, 0U);
+        __HAL_TIM_SET_COMPARE(&htim3, TIM_CHANNEL_4, pulse);
+    } else {
+        __HAL_TIM_SET_COMPARE(&htim3, TIM_CHANNEL_3, 0U);
+        __HAL_TIM_SET_COMPARE(&htim3, TIM_CHANNEL_4, 0U);
+    }
+}
+
+bool drive_8871_init(void)
+{
+    initialized = false;
+
+    uint32_t timer_clock_hz = HAL_RCC_GetPCLK1Freq();
+    if ((RCC->CFGR & RCC_CFGR_PPRE1) >= RCC_CFGR_PPRE1_DIV2) {
+        timer_clock_hz *= 2U;
+    }
+
+    uint32_t timer_period = timer_clock_hz / DRIVE_8871_PWM_FREQUENCY_HZ;
+    if (timer_period == 0U || timer_period > 0x10000U) {
+        return false;
+    }
+
+    __HAL_RCC_GPIOB_CLK_ENABLE();
+    __HAL_RCC_TIM3_CLK_ENABLE();
+
+    GPIO_InitTypeDef gpio = {0};
+    gpio.Pin = DRIVE_8871_IN1_PIN | DRIVE_8871_IN2_PIN;
+    gpio.Mode = GPIO_MODE_AF_PP;
+    gpio.Pull = GPIO_NOPULL;
+    gpio.Speed = GPIO_SPEED_FREQ_HIGH;
+    HAL_GPIO_Init(DRIVE_8871_GPIO_PORT, &gpio);
+
+    htim3.Instance = TIM3;
+    htim3.Init.Prescaler = 0U;
+    htim3.Init.CounterMode = TIM_COUNTERMODE_UP;
+    htim3.Init.Period = timer_period - 1U;
+    htim3.Init.ClockDivision = TIM_CLOCKDIVISION_DIV1;
+    htim3.Init.AutoReloadPreload = TIM_AUTORELOAD_PRELOAD_DISABLE;
+    if (HAL_TIM_PWM_Init(&htim3) != HAL_OK) {
+        return false;
+    }
+
+    TIM_OC_InitTypeDef output_compare = {0};
+    output_compare.OCMode = TIM_OCMODE_PWM1;
+    output_compare.Pulse = 0U;
+    output_compare.OCPolarity = TIM_OCPOLARITY_HIGH;
+    output_compare.OCFastMode = TIM_OCFAST_DISABLE;
+    if (HAL_TIM_PWM_ConfigChannel(&htim3, &output_compare, TIM_CHANNEL_3) != HAL_OK ||
+        HAL_TIM_PWM_ConfigChannel(&htim3, &output_compare, TIM_CHANNEL_4) != HAL_OK) {
+        return false;
+    }
+
+    if (HAL_TIM_PWM_Start(&htim3, TIM_CHANNEL_3) != HAL_OK ||
+        HAL_TIM_PWM_Start(&htim3, TIM_CHANNEL_4) != HAL_OK) {
+        return false;
+    }
+
+    applied_speed = 0;
+    initialized = true;
+    return true;
+}
+
+bool drive_8871_set_speed(int8_t speed_percent)
+{
+    if (!initialized || speed_percent < -100 || speed_percent > 100) {
+        return false;
+    }
+
+    if ((applied_speed > 0 && speed_percent < 0) ||
+        (applied_speed < 0 && speed_percent > 0)) {
+        while (applied_speed != 0) {
+            applied_speed += (applied_speed > 0) ? -1 : 1;
+            set_pwm_for_speed(applied_speed);
+            HAL_Delay(1U);
+        }
+
+        HAL_Delay(1U);
+    }
+
+    set_pwm_for_speed(speed_percent);
+    applied_speed = speed_percent;
+
+    return true;
+}
