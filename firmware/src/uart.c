@@ -4,6 +4,14 @@
 #include "stm32f1xx_hal.h"
 
 static UART_HandleTypeDef huart1;
+
+/* Receive buffer, filled by the USART1 interrupt. The main loop is sometimes busy for
+   more than a millisecond (I2C reads, the PWM reversal ramp) and USART1 has no FIFO:
+   without this buffer, bytes of a command that arrives meanwhile would be lost. */
+#define UART_RX_BUFFER_SIZE 128U      /* power of two */
+static volatile uint8_t rx_buffer[UART_RX_BUFFER_SIZE];
+static volatile uint16_t rx_head;     /* written by the interrupt */
+static volatile uint16_t rx_tail;     /* written by uart_read */
 // huart1                     (UART_HandleTypeDef, your static in uart.c)
 //  ├─ Init { BaudRate, ... }  settings
 //  ├─ Instance ──────────────► USART1 register block (USART_TypeDef, at a fixed address)
@@ -28,6 +36,24 @@ void uart_init(void)
         return;
     }
 
+    rx_head = 0U;
+    rx_tail = 0U;
+    __HAL_UART_ENABLE_IT(&huart1, UART_IT_RXNE);
+    HAL_NVIC_SetPriority(USART1_IRQn, 1U, 0U);   // above SysTick, which only counts and reads encoders
+    HAL_NVIC_EnableIRQ(USART1_IRQn);
+}
+
+void USART1_IRQHandler(void)
+{
+    uint32_t status = USART1->SR;
+    if ((status & (USART_SR_RXNE | USART_SR_ORE)) != 0U) {
+        uint8_t received = (uint8_t)USART1->DR;      // reading SR then DR clears RXNE and ORE
+        uint16_t next = (uint16_t)((rx_head + 1U) & (UART_RX_BUFFER_SIZE - 1U));
+        if ((status & USART_SR_RXNE) != 0U && next != rx_tail) {   // when full, drop the byte
+            rx_buffer[rx_head] = received;
+            rx_head = next;
+        }
+    }
 }
 
 //  idle   start  b0  b1  b2  b3  b4  b5  b6  b7  stop   idle
@@ -40,21 +66,11 @@ size_t uart_read(uint8_t* buff, size_t max){
     if(buff==NULL){
         return 0;
     }
-    if(max==0){
-        return 0;
-    }
     size_t result = 0;
-    uint8_t received_data;
-
-    bool rxne_status = __HAL_UART_GET_FLAG(&huart1, UART_FLAG_RXNE);
-
-    if(rxne_status){
-        received_data = (uint8_t)huart1.Instance->DR;
-        buff[0] = received_data;
-
-        result = 1;
-    }else{
-        result = 0;
+    while(result < max && rx_tail != rx_head){
+        buff[result] = rx_buffer[rx_tail];
+        rx_tail = (uint16_t)((rx_tail + 1U) & (UART_RX_BUFFER_SIZE - 1U));
+        result++;
     }
     return result;
 }
@@ -83,4 +99,4 @@ void HAL_UART_MspInit(UART_HandleTypeDef* huart)
         g.Pull = GPIO_PULLUP;
         HAL_GPIO_Init(GPIOA, &g);
     }
-}
+}

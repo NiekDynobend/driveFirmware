@@ -70,6 +70,7 @@ void board_init(void)
 void SysTick_Handler(void)
 {
     HAL_IncTick();
+    HAL_SYSTICK_IRQHandler();   // calls HAL_SYSTICK_Callback() for 1 ms periodic work (encoders)
 }
 
 uint32_t board_millis(void)

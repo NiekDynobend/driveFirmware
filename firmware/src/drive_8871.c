@@ -8,19 +8,19 @@
 
 static TIM_HandleTypeDef htim3;
 static bool initialized;
-static int8_t applied_speed;
+static int16_t applied_duty;   /* permille, -1000..1000 */
 
-static void set_pwm_for_speed(int8_t speed_percent)
+static void set_pwm_for_duty(int16_t duty_permille)
 {
-    uint32_t speed_magnitude = (speed_percent < 0)
-        ? (uint32_t)(-(int16_t)speed_percent)
-        : (uint32_t)speed_percent;
-    uint32_t pulse = ((htim3.Init.Period + 1U) * speed_magnitude) / 100U;
+    uint32_t duty_magnitude = (duty_permille < 0)
+        ? (uint32_t)(-(int32_t)duty_permille)
+        : (uint32_t)duty_permille;
+    uint32_t pulse = ((htim3.Init.Period + 1U) * duty_magnitude) / 1000U;
 
-    if (speed_percent > 0) {
+    if (duty_permille > 0) {
         __HAL_TIM_SET_COMPARE(&htim3, TIM_CHANNEL_4, 0U);
         __HAL_TIM_SET_COMPARE(&htim3, TIM_CHANNEL_3, pulse);
-    } else if (speed_percent < 0) {
+    } else if (duty_permille < 0) {
         __HAL_TIM_SET_COMPARE(&htim3, TIM_CHANNEL_3, 0U);
         __HAL_TIM_SET_COMPARE(&htim3, TIM_CHANNEL_4, pulse);
     } else {
@@ -78,30 +78,48 @@ bool drive_8871_init(void)
         return false;
     }
 
-    applied_speed = 0;
+    applied_duty = 0;
     initialized = true;
     return true;
 }
 
-bool drive_8871_set_speed(int8_t speed_percent)
+bool drive_8871_set_duty(int16_t duty_permille)
 {
-    if (!initialized || speed_percent < -100 || speed_percent > 100) {
+    if (!initialized || duty_permille < -1000 || duty_permille > 1000) {
         return false;
     }
 
-    if ((applied_speed > 0 && speed_percent < 0) ||
-        (applied_speed < 0 && speed_percent > 0)) {
-        while (applied_speed != 0) {
-            applied_speed += (applied_speed > 0) ? -1 : 1;
-            set_pwm_for_speed(applied_speed);
+    if ((applied_duty > 0 && duty_permille < 0) ||
+        (applied_duty < 0 && duty_permille > 0)) {
+        /* Reversing: ramp down to 0 first, 1 % per millisecond. */
+        while (applied_duty != 0) {
+            if (applied_duty > 0) {
+                applied_duty = (applied_duty > 10) ? (int16_t)(applied_duty - 10) : 0;
+            } else {
+                applied_duty = (applied_duty < -10) ? (int16_t)(applied_duty + 10) : 0;
+            }
+            set_pwm_for_duty(applied_duty);
             HAL_Delay(1U);
         }
 
         HAL_Delay(1U);
     }
 
-    set_pwm_for_speed(speed_percent);
-    applied_speed = speed_percent;
+    set_pwm_for_duty(duty_permille);
+    applied_duty = duty_permille;
 
     return true;
+}
+
+bool drive_8871_set_speed(int8_t speed_percent)
+{
+    if (speed_percent < -100 || speed_percent > 100) {
+        return false;
+    }
+    return drive_8871_set_duty((int16_t)((int16_t)speed_percent * 10));
+}
+
+int16_t drive_8871_get_duty(void)
+{
+    return applied_duty;
 }

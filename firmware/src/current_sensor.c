@@ -11,6 +11,9 @@
    Bus ADC (BADC, bits 10..7) = 0011: single 12-bit sample (default).
    Was 0x399F (no averaging). 0x39F7 = 64 samples, 0x3FFF = bus averaged too. */
 #define INA219_CONFIG_32V_CONTINUOUS 0x39FFU
+/* Same, but SADC = 1011: 8 samples averaged (4.26 ms). Used while the current
+   controller runs, so the loop does not have to wait 68 ms for a reading. */
+#define INA219_CONFIG_32V_FAST 0x39DFU
 #define INA219_SHUNT_RESISTANCE_OHMS 0.1f
 #define INA219_SHUNT_VOLTAGE_LSB_VOLTS 10.0e-6f
 #define INA219_BUS_VOLTAGE_LSB_VOLTS 4.0e-3f
@@ -47,6 +50,46 @@ bool current_sensor_init(void) {
         return false;
     }
 
+    return true;
+}
+
+bool current_sensor_set_fast(bool fast) {
+    const uint16_t config = fast ? INA219_CONFIG_32V_FAST : INA219_CONFIG_32V_CONTINUOUS;
+    uint8_t config_bytes[2] = { (uint8_t)(config >> 8), (uint8_t)config };
+    return HAL_I2C_Mem_Write(&hi2c1,
+                             INA219_I2C_ADDRESS,
+                             INA219_REG_CONFIG,
+                             I2C_MEMADD_SIZE_8BIT,
+                             config_bytes,
+                             sizeof(config_bytes),
+                             100U) == HAL_OK;
+}
+
+bool current_sensor_read_current(float *current) {
+    if (current == NULL) {
+        return false;
+    }
+
+    uint8_t shunt_voltage_bytes[2];
+    if (HAL_I2C_Mem_Read(&hi2c1,
+                         INA219_I2C_ADDRESS,
+                         INA219_REG_SHUNT_VOLTAGE,
+                         I2C_MEMADD_SIZE_8BIT,
+                         shunt_voltage_bytes,
+                         sizeof(shunt_voltage_bytes),
+                         100U) != HAL_OK) {
+        return false;
+    }
+
+    uint16_t raw_shunt_voltage =
+        ((uint16_t)shunt_voltage_bytes[0] << 8) | shunt_voltage_bytes[1];
+    int32_t signed_shunt_voltage = raw_shunt_voltage;
+    if ((raw_shunt_voltage & 0x8000U) != 0U) {
+        signed_shunt_voltage -= 0x10000;
+    }
+
+    *current = ((float)signed_shunt_voltage * INA219_SHUNT_VOLTAGE_LSB_VOLTS) /
+               INA219_SHUNT_RESISTANCE_OHMS;
     return true;
 }
 
@@ -108,4 +151,4 @@ void HAL_I2C_MspInit(I2C_HandleTypeDef *hi2c) {
 
         HAL_GPIO_Init(GPIOB, &GPIO_InitStruct);
     }
-}
+}
