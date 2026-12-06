@@ -5,7 +5,12 @@
 #define INA219_REG_CONFIG 0x00U
 #define INA219_REG_SHUNT_VOLTAGE 0x01U
 #define INA219_REG_BUS_VOLTAGE 0x02U
-#define INA219_CONFIG_32V_CONTINUOUS 0x399FU
+/* Config: 32 V range, gain /8, continuous shunt+bus.
+   Shunt ADC (SADC, bits 6..3) = 1111: 128 samples averaged per reading (68 ms),
+   so the 20 kHz PWM ripple on the motor lead averages out.
+   Bus ADC (BADC, bits 10..7) = 0011: single 12-bit sample (default).
+   Was 0x399F (no averaging). 0x39F7 = 64 samples, 0x3FFF = bus averaged too. */
+#define INA219_CONFIG_32V_CONTINUOUS 0x39FFU
 #define INA219_SHUNT_RESISTANCE_OHMS 0.1f
 #define INA219_SHUNT_VOLTAGE_LSB_VOLTS 10.0e-6f
 #define INA219_BUS_VOLTAGE_LSB_VOLTS 4.0e-3f

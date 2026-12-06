@@ -46,11 +46,12 @@ void handle_command(const CanFrame* rx,
         return;
     }
 
-    board_toggle_led();
+    
 
     switch(rx->id){
     case MSG_PING:
         if (rx->len == PING_LEN) {
+            board_toggle_led();
             send_pong(rx->data[0]);
         }
         break;
